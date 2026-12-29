@@ -1,0 +1,5 @@
+{
+  "argv": ["python3", "-c", "import os, pathlib; pathlib.Path(os.environ['KITABRIDGE_OUTPUT_DIR'], 'hello.txt').write_text('hello from KitaBridge')"],
+  "outputs": ["hello.txt"],
+  "timeout": 60
+}

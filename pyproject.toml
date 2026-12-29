@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kitabridge"
+version = "0.1.0"
+description = "Attach to existing ModelScope DSW, AutoDL and SSH workspaces from one CLI"
+readme = "README.md"
+requires-python = ">=3.11"
+license = {file = "LICENSE"}
+dependencies = []
+
+[project.optional-dependencies]
+modelscope = ["playwright>=1.45,<2"]
+
+[project.scripts]
+kitabridge = "kitabridge.cli:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+packages = ["kitabridge"]
+include-package-data = false
