@@ -56,6 +56,29 @@ kitabridge --target kaggle jobs fetch example-01 --dest ./results-v1
 
 换机后可用 `owner/slug/版本号` 替代请求 ID。状态和日志查询也支持 `owner/slug`，此时读取最新版本。下载需要固定到已完成的版本，至少有一个日志以外的输出文件，并提供一个尚不存在的目标目录。清单里的 SHA-256 和文件大小由本机计算，Kaggle 不提供远端摘要供比对。该平台不支持 `exec`、`put` 和 `get`。
 
+### 一次提交多个任务
+
+在私有 Python Notebook 目录放入 `plan.json` 和清单引用的脚本。下面的两个阶段依次执行，第二个任务可以从 `KITABRIDGE_BATCH_DIR/prep/items.json` 读取第一个任务的输出。
+
+```json
+{
+  "stages": [
+    [{"id":"prep","script":"prepare.py","outputs":["items.json"],"timeout":90}],
+    [{"id":"check","script":"check.py","needs":["prep"],"args":["--small"]}]
+  ]
+}
+```
+
+```sh
+kitabridge --json --target kaggle jobs submit ./notebook --batch plan.json --request-id batch-01 --dry-run
+kitabridge --json --target kaggle jobs submit ./notebook --batch plan.json --request-id draft-01 --no-run
+```
+
+- 后台运行时，去掉首条命令的 `--dry-run`。所有阶段共用一次 Notebook 提交。原单元格先执行，检查模板里有没有会自动启动的任务。只嵌入清单引用的脚本，其他依赖需要提前安装或挂载。
+- Interactive 调试用第二条命令。`--no-run` 只保存私有版本，回执状态为 `saved`。在 Kaggle 点 Edit，运行所需的模板单元格和新增的初始化单元格，再依次点各阶段的运行按钮。会话存活期间可复用内核和临时文件。重新运行初始化会新建批次。需要保留的输出请在停止会话前导出。
+- 每阶段一个任务时可见全部设备。双 GPU 工作台支持将两个独立任务放入同一个阶段，分别绑定可见设备 0 和 1。每个任务在单独的进程和目录执行，不能直接共享 Python 对象。`needs` 只能引用先前阶段的 ID，依赖失败会跳过该任务。`timeout` 以秒计，`outputs` 是相对任务目录的必需文件。
+- 每阶段写入 `kitabridge-*/batch.json`，各任务的日志位于 `<id>/task.log`。后台作业的 `jobs status` 只表示平台状态。下载后检查 `jobs fetch` 返回的 `batch.state` 和 `batch.tasks`。`partial` 表示有任务未通过，`unverified` 表示报告缺失或无法验证。
+
 ## 连接远端工作区
 
 配置文件默认为 `~/.kitabridge/config.toml`，也可以用 `KITABRIDGE_CONFIG` 指定其他路径。以下示例中的别名可以直接传给 `--target`。
@@ -121,6 +144,6 @@ kitabridge --target lab jobs fetch demo-001 --dest ./results
 
 魔搭 CPU 实测覆盖了远程执行、双向断点续传、作业回执丢失和结果校验。Windows 客户端在第 524,288 字节处中断传输，重连后完成 1,048,613 字节测试文件的双向传输，摘要和内容一致。相同作业重提后只执行一次。测试期间实例持续运行。
 
-Kaggle 实测覆盖了账号只读查询、状态、日志和指定版本的结果下载。提交和回执丢失使用模拟 SDK 测试。自动化测试使用合成数据，无需云账号或 GPU。魔搭首次登录、实例重启、GPU 环境、AutoDL 和独立 SSH 主机仍需更多真实环境验证。
+Kaggle 实测覆盖了只读查询、日志、指定版本下载、私有快速保存和双 T4 Interactive 同内核分阶段执行。后台批量提交、双任务并行和部分失败下载使用模拟 SDK 与合成数据测试。魔搭首次登录、实例重启、魔搭 GPU、AutoDL 和独立 SSH 主机仍需更多真实环境验证。
 
 [MIT 许可证](LICENSE) · [安全说明](SECURITY.md) · [参与开发](CONTRIBUTING.md) · [可选 Agent 技能](skills/kitabridge/SKILL.md)

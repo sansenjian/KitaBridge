@@ -1,7 +1,8 @@
 """Offline Kaggle contracts with synthetic notebook directories and a fake SDK."""
-from contextlib import redirect_stdout
+from contextlib import nullcontext, redirect_stdout
 import io
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -82,6 +83,106 @@ class Kaggle(unittest.TestCase):
             self.call(*self.submit, error="outcome_unknown")
         self.sdk.kernels_push.assert_called_once()
         self.call("jobs", "status", "demo-1", error="outcome_unknown")
+
+    def batch(self, stages):
+        self.meta.write_text(json.dumps(dict(id="example/demo", code_file="demo.ipynb", is_private=True,
+                                             kernel_type="notebook", language="python", enable_gpu=True)))
+        (self.spec / "demo.ipynb").write_text(json.dumps(dict(nbformat=4, nbformat_minor=5, metadata={}, cells=[
+            dict(cell_type="code", source=["x = 1"], outputs=[{"old": True}], execution_count=1)])))
+        (self.spec / "plan.json").write_text(json.dumps(dict(stages=stages)))
+        return [*self.submit, "--batch", "plan.json"]
+
+    def test_batch_one_push_no_run_and_failure_isolation(self):
+        def task(key, **kwargs):
+            return dict(id=key, script="demo.py", **kwargs)
+
+        args = self.batch([[task("a", args=["ok"], outputs=["value"]), task("b", args=["fail"])],
+                           [task("skip", needs=["b"])], [task("finish", needs=["a"], args=["ok"])],
+                           [task("missing", args=["ok"], outputs=["not_created"])]])
+        (self.spec / "demo.py").write_text(
+            "import os, sys, pathlib\n"
+            "pathlib.Path('value').write_text(os.getenv('CUDA_VISIBLE_DEVICES', 'both'))\n"
+            "sys.exit(int(sys.argv[1]=='fail'))\n")
+        notebook = {}
+
+        def save(folder, no_run):
+            self.assertTrue(no_run)
+            notebook.update(json.loads((Path(folder) / "demo.ipynb").read_text()))
+            return SimpleNamespace(error=None, ref="example/demo", version_number=4)
+
+        self.sdk.kernels_push.side_effect = save
+        preview = self.call(*args, "--no-run", "--dry-run")
+        self.assertEqual(preview["stages"][0], ["a", "b"])
+        self.assertFalse(self.sdk.mock_calls)
+        self.assertEqual(self.call(*args, "--no-run")["state"], "saved")
+        self.assertTrue(self.call(*args, "--no-run")["reused"])
+        self.assertEqual(self.call("jobs", "status", "demo-1")["state"], "saved")
+        self.call("jobs", "logs", "demo-1", error="saved_without_run")
+        self.call("jobs", "fetch", "demo-1", "--dest", "unused", error="saved_without_run")
+        self.sdk.kernels_status.assert_not_called()
+        self.call(*args, error="request_conflict")
+        self.sdk.kernels_push.assert_called_once()
+        self.assertEqual(notebook["cells"][0]["outputs"], [])
+        scope = {}
+        with patch.object(Path, "cwd", return_value=self.root), redirect_stdout(io.StringIO()), \
+                patch.dict(os.environ, CUDA_VISIBLE_DEVICES="3,4"):
+            for cell in notebook["cells"]:
+                exec("".join(cell["source"]), scope)
+        root = scope["kb_batch"].root
+        report = json.loads((root / "batch.json").read_bytes())
+        self.assertEqual(report["state"], "partial")
+        self.assertEqual([r["state"] for r in report["tasks"].values()],
+                         ["completed", "failed", "skipped", "completed", "failed"])
+        self.assertEqual((root / "a/value").read_text(), "3")
+        self.assertEqual((root / "b/value").read_text(), "4")
+        self.assertEqual((root / "finish/value").read_text(), "3,4")
+
+    def test_quick_save_reconciles_only_matching_source(self):
+        args = [*self.batch([[dict(id="a", script="demo.py")]]), "--no-run"]
+        response = SimpleNamespace(metadata=SimpleNamespace(
+            ref="example/demo", is_private=True, enable_gpu=True, enable_internet=True, current_version_number=2),
+            blob=SimpleNamespace(source='{"cells":[]}'))
+        api_module = SimpleNamespace(ApiGetKernelRequest=SimpleNamespace)
+        self.enterContext(patch.dict(sys.modules, {"kagglesdk.kernels.types.kernels_api_service": api_module}))
+        client = Mock()
+        client.kernels.kernels_api_client.get_kernel.return_value = response
+        self.sdk.build_kaggle_client.return_value = nullcontext(client)
+        sent = []
+
+        def save(folder, no_run):
+            sent.append((Path(folder) / "demo.ipynb").read_bytes())
+            return SimpleNamespace(error=None, ref="", version_number=0)
+
+        self.sdk.kernels_push.side_effect = save
+        self.call(*args, error="outcome_unknown")
+        response.blob.source = sent[0]
+        self.assertEqual(self.call(*args)["version"], 2)
+        self.sdk.kernels_push.assert_called_once()
+
+    def test_fetch_reports_partial_batch(self):
+        args = self.batch([[dict(id="a", script="demo.py")], [dict(id="b", script="demo.py")]])
+        self.sdk.kernels_push.return_value = SimpleNamespace(error=None, ref="example/demo", version_number=7)
+        self.call(*args)
+
+        def download(ref, folder, quiet):
+            path = Path(folder) / "kitabridge-0123456789ab" / "batch.json"
+            path.parent.mkdir()
+            path.write_text(json.dumps(dict(state="partial", tasks={"a": {"state": "timeout"},
+                                                                     "b": {"state": "skipped"}})))
+            return [str(path)], None
+
+        self.sdk.kernels_output.side_effect = download
+        fetched = self.call("jobs", "fetch", "demo-1", "--dest", str(self.root / "out"))
+        self.assertEqual(fetched["batch"], {"state": "partial", "tasks": {"a": "timeout", "b": "skipped"}})
+
+    def test_batch_invalid_before_authentication(self):
+        a = dict(id="a", script="demo.py")
+        for tasks, error in [([[a, a]], "duplicate_or_invalid_id"),
+                             ([[dict(a, needs=["later"])]], "invalid_dependency"),
+                             ([[dict(a, script="../escape.py")]], "invalid_path"),
+                             ([[dict(a, timeout=-1)]], "invalid_timeout")]:
+            self.call(*self.batch(tasks), error=error)
+        self.assertFalse(self.sdk.mock_calls)
 
     def test_logs_and_errors(self):
         self.sdk.kernels_logs.return_value = "token=private-value\nkeep this"

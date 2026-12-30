@@ -8,7 +8,7 @@ import re
 import tempfile
 
 from . import providers
-from .client import checksum, job_id, safe_output
+from .client import checksum, job_id, relative, safe_output
 from .providers import BridgeError
 
 
@@ -31,6 +31,105 @@ def _receipt(key):
     return providers.HOME / "kaggle" / (job_id(key) + ".json")
 
 
+def _batch(folder, manifest, code, meta):
+    if meta.get("kernel_type") != "notebook" or meta.get("language") != "python":
+        raise BridgeError("python_notebook_required")
+    plan = json.loads(safe_output(folder, manifest).read_bytes())
+    stages = plan.get("stages") if isinstance(plan, dict) else None
+    if not isinstance(stages, list) or not stages or set(plan) != {"stages"}:
+        raise BridgeError("invalid_batch")
+    sources, seen, layout = {}, set(), []
+    for stage in stages:
+        if not isinstance(stage, list) or not 1 <= len(stage) <= 2:
+            raise BridgeError("invalid_stage")
+        if len(stage) == 2 and meta.get("enable_gpu") is not True:
+            raise BridgeError("dual_gpu_required")
+        ids = []
+        for task in stage:
+            if not isinstance(task, dict) or set(task) - {"id", "script", "args", "timeout", "needs", "outputs"}:
+                raise BridgeError("invalid_task")
+            key = task.get("id")
+            if not isinstance(key, str) or job_id(key) in seen or key in ids:
+                raise BridgeError("duplicate_or_invalid_id")
+            name = task.get("script")
+            if not isinstance(name, str) or not name.endswith(".py"):
+                raise BridgeError("invalid_script")
+            for field in ("needs", "args", "outputs"):
+                values = task.get(field, [])
+                if not isinstance(values, list) or not all(isinstance(v, str) and "\0" not in v for v in values):
+                    raise BridgeError("invalid_task")
+            if not set(task.get("needs", [])) <= seen:
+                raise BridgeError("invalid_dependency")
+            for output in task.get("outputs", []):
+                relative(output)
+            if "timeout" in task and (type(task["timeout"]) is not int or task["timeout"] <= 0):
+                raise BridgeError("invalid_timeout")
+            if name not in sources:
+                source = safe_output(folder, name).read_text(encoding="utf-8-sig")
+                try:
+                    compile(source, name, "exec")
+                except SyntaxError:
+                    raise BridgeError("invalid_script") from None
+                sources[name] = source
+            ids.append(key)
+        seen.update(ids)
+        layout.append(ids)
+
+    notebook = json.loads(code)
+    cells = notebook["cells"]
+    if any(str(c.get("id", "")).startswith("kitabridge-") for c in cells):
+        raise BridgeError("batch_already_attached")
+    for cell in cells:
+        if cell["cell_type"] == "code":
+            cell.update(execution_count=None, outputs=[])
+
+    def append(key, source):
+        cells.append(dict(id="kitabridge-" + key, cell_type="code", metadata={}, execution_count=None,
+                          outputs=[], source=source.splitlines(keepends=True)))
+
+    runner = Path(__file__).with_name("_kaggle_batch.py").read_text(encoding="utf8")
+    append("setup", runner + f"\nkb_batch = KaggleBatch({stages!r}, {sources!r})\n")
+    for i, ids in enumerate(layout):
+        append(f"stage-{i+1}", f"# Stage {i+1}: {', '.join(ids)}\nkb_batch.run({i})\n")
+    return json.dumps(notebook, ensure_ascii=False).encode("utf8"), layout
+
+
+def _readback(api, meta, code):
+    """A quick save may return no version. Reconcile only an identical private notebook."""
+    from kagglesdk.kernels.types.kernels_api_service import ApiGetKernelRequest
+
+    request = ApiGetKernelRequest()
+    request.user_name, request.kernel_slug = meta["id"].split("/")
+    with api.build_kaggle_client() as client:
+        result = client.kernels.kernels_api_client.get_kernel(request)
+    remote = result.metadata
+    if (remote.ref != meta["id"] or not remote.is_private or not remote.current_version_number
+            or bool(remote.enable_gpu) != bool(meta.get("enable_gpu"))
+            or bool(remote.enable_internet) != bool(meta.get("enable_internet", True))
+            or (meta.get("machine_shape") and remote.machine_shape != meta["machine_shape"])):
+        raise BridgeError("outcome_unknown")
+    for kind in ("dataset", "kernel", "model", "competition"):
+        if sorted(getattr(remote, kind + "_data_sources", None) or []) != sorted(meta.get(kind + "_sources", [])):
+            raise BridgeError("outcome_unknown")
+
+    def cells(source):
+        return [(c["cell_type"], "".join(c["source"])) for c in json.loads(source)["cells"]]
+
+    if cells(code) != cells(result.blob.source):
+        raise BridgeError("outcome_unknown")
+    return int(remote.current_version_number)
+
+
+def _save_receipt(path, record, version):
+    if version < 1:
+        raise BridgeError("outcome_unknown")
+    record.update(version=version, state="saved" if record.get("no_run") else "submitted")
+    with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", encoding="utf8", delete=False) as tmp:
+        json.dump(record, tmp)
+    Path(tmp.name).replace(path)
+    return record
+
+
 def _submit(args):
     path = _receipt(args.request_id)
     metadata = safe_output(args.spec, "kernel-metadata.json").read_bytes()
@@ -46,8 +145,18 @@ def _submit(args):
         raise BridgeError("empty_code_file")
     if name.endswith(".ipynb") and not json.loads(code).get("cells"):
         raise BridgeError("empty_notebook")
-    digest = hashlib.sha256(metadata + b"\0" + code).hexdigest()
+    layout = None
+    if args.batch is not None:
+        if not name.endswith(".ipynb"):
+            raise BridgeError("python_notebook_required")
+        code, layout = _batch(args.spec, args.batch, code, meta)
+    # Keep existing receipts valid and distinguish a quick save from an execution.
+    digest = hashlib.sha256(metadata + b"\0" + code + (b"\0no-run" if args.no_run else b"")).hexdigest()
     record = dict(id=args.request_id, kernel=ref, sha256=digest)
+    if layout:
+        record["stages"] = layout
+    if args.no_run:
+        record["no_run"] = True
     if args.dry_run:
         return dict(record, dry_run=True, code_file=name, accelerator=meta.get("machine_shape"),
                     datasets=meta.get("dataset_sources", []))
@@ -55,9 +164,12 @@ def _submit(args):
         saved = json.loads(path.read_text(encoding="utf8"))
         if saved.get("sha256") != digest:
             raise BridgeError("request_conflict")
-        if not saved.get("version"):
-            raise BridgeError("outcome_unknown")
-        return dict(saved, reused=True)
+        if saved.get("version"):
+            return dict(saved, reused=True)
+        if args.no_run and name.endswith(".ipynb"):
+            version = _readback(_api(), meta, code)
+            return dict(_save_receipt(path, record, version), reused=True)
+        raise BridgeError("outcome_unknown")
     api = _api()
     with tempfile.TemporaryDirectory() as folder:
         # Send just the validated pair, never the project or credential directory.
@@ -70,28 +182,26 @@ def _submit(args):
         except FileExistsError:
             raise BridgeError("request_in_progress") from None
         try:
-            result = api.kernels_push(folder)
+            result = api.kernels_push(folder, no_run=True) if args.no_run else api.kernels_push(folder)
             if result.error:
                 raise BridgeError("submission_rejected")
-            version = int(result.version_number)
-            if version < 1 or (result.ref and result.ref != ref):
+            version = int(result.version_number or 0)
+            if args.no_run and name.endswith(".ipynb") and (version < 1 or result.ref != ref):
+                version = _readback(api, meta, code)
+            elif result.ref and result.ref != ref:
                 raise BridgeError("outcome_unknown")
-            record.update(version=version, state="submitted")
-            tmp = path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(record), encoding="utf8")
-            tmp.replace(path)
+            return _save_receipt(path, record, version)
         except BridgeError:
             raise
         except (Exception, SystemExit):
             raise BridgeError("outcome_unknown") from None
-    return record
 
 
 def _resolve(key):
     if "/" in key:
         if not re.fullmatch(REF + r"(/[1-9][0-9]*)?", key):
             raise BridgeError("invalid_kernel")
-        return key
+        return key, {}
     path = _receipt(key)
     if not path.is_file():
         raise BridgeError("unknown_request")
@@ -101,7 +211,26 @@ def _resolve(key):
     ref = f"{saved['kernel']}/{saved['version']}"
     if not re.fullmatch(REF + r"/[1-9][0-9]*", ref):
         raise BridgeError("invalid_receipt")
-    return ref
+    return ref, saved
+
+
+def _batch_status(folder, outputs, stages):
+    reports = [item["name"] for item in outputs
+               if re.fullmatch(r"kitabridge-[a-f0-9]{12}/batch\.json", item["name"])]
+    if len(reports) != 1:
+        return {"state": "unverified", "error": "batch_report_missing_or_ambiguous"}
+    try:
+        report = json.loads(safe_output(folder, reports[0]).read_bytes())
+        tasks = report["tasks"]
+        if stages and {key for stage in stages for key in stage} != set(tasks):
+            raise ValueError
+        states = {key: task["state"] for key, task in tasks.items()}
+        if not states or any(s not in ("completed", "failed", "timeout", "skipped") for s in states.values()):
+            raise ValueError
+        complete = report["state"] == "completed" and all(s == "completed" for s in states.values())
+        return {"state": "completed" if complete else "partial", "tasks": states}
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return {"state": "unverified", "error": "invalid_batch_report"}
 
 
 def dispatch(args):
@@ -128,7 +257,11 @@ def _run(args):
         raise BridgeError("notebook_jobs_only")
     if args.action == "submit":
         return _submit(args)
-    ref = _resolve(args.id)
+    ref, receipt = _resolve(args.id)
+    if receipt.get("no_run"):
+        if args.action == "status":
+            return dict(kernel=ref, state="saved", no_run=True)
+        raise BridgeError("saved_without_run")
     if args.action == "fetch":
         if ref.count("/") != 2:
             raise BridgeError("version_required")
@@ -159,5 +292,9 @@ def _run(args):
             name = Path(file).relative_to(tmp).as_posix()
             local = safe_output(Path(tmp), name)
             outputs.append(dict(name=name, size=local.stat().st_size, sha256=checksum(local)))
+        result = dict(kernel=ref, dest=str(dest), downloaded=outputs)
+        if receipt.get("stages") or any(f["name"].startswith("kitabridge-") and
+                                        f["name"].endswith("/batch.json") for f in outputs):
+            result["batch"] = _batch_status(Path(tmp), outputs, receipt.get("stages"))
         Path(tmp).rename(dest)
-    return dict(kernel=ref, dest=str(dest), downloaded=outputs)
+    return result

@@ -58,6 +58,8 @@ def parser():
     cmd = add(group, "submit", "start one background job per request ID", True)
     cmd.add_argument("spec", type=Path, help="Job JSON file or private Kaggle kernel directory")
     cmd.add_argument("--request-id", required=True)
+    cmd.add_argument("--batch", metavar="FILE", help="Kaggle: append stages from a manifest in the notebook folder")
+    cmd.add_argument("--no-run", action="store_true", help="Kaggle: save a private version without requesting execution")
     for name, desc in (("status", "read persisted state"), ("logs", "tail 64 KiB"), ("fetch", "verify outputs")):
         cmd = add(group, name, desc, name == "fetch")
         cmd.add_argument("id")
@@ -111,6 +113,8 @@ def dispatch(args):
         if cfg["provider"] != "ssh" and not cfg.get("instance"):
             raise BridgeError("instance_required")
         if args.action == "submit":
+            if args.batch is not None or args.no_run:
+                raise BridgeError("kaggle_only")
             spec = job_spec(args.spec)
             job_id(args.request_id)
         else:

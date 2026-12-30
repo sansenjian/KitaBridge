@@ -21,7 +21,7 @@ A Windows client using an existing browser session connected to a live ModelScop
 - The client interrupted both upload and download after 524,288 bytes, closed the session and resumed each transfer in a fresh session. The 1,048,613-byte file passed SHA-256 and byte-for-byte comparison.
 - The client discarded a submission acknowledgement and reconnected while the job was running. Replaying the same request executed the job once in total. A changed request under the same ID was rejected. The client verified the fetched artifact.
 
-This covers client reconnection while the instance stays running. Fresh interactive login, instance restarts, GPU notebooks, AutoDL and standalone SSH still need live verification. Automated tests use synthetic fixtures.
+This covers client reconnection while the instance stays running. Kaggle live checks covered private quick saves and two sequential stages on one interactive dual-T4 kernel. Background batch submission, concurrent tasks and partial downloads use offline tests with synthetic fixtures. Fresh ModelScope login, instance restarts, ModelScope GPU notebooks, AutoDL and standalone SSH still need live verification.
 
 ## Install
 
@@ -82,6 +82,29 @@ kitabridge --target kaggle jobs fetch example-01 --dest ./results-v1
 KitaBridge stores a local receipt under `~/.kitabridge/kaggle/` before submitting. On the same client, reusing the request ID with identical input returns the original receipt. Changed input conflicts. A lost acknowledgement leaves the outcome unknown and prevents automatic resubmission. Check the Kaggle version history before starting another run. Keep request IDs unique across accounts on a shared client.
 
 Use `owner/slug/version` in place of a receipt ID when reconnecting from another machine. Status and logs also accept `owner/slug` for the latest version. Fetch requires a completed, pinned version, at least one non-log output and a new destination directory. The manifest reports locally computed SHA-256 hashes and sizes. Kaggle does not provide remote SHA-256 verification here. Workspace commands such as `exec`, `put` and `get` are unavailable for Kaggle.
+
+### Run several tasks in one notebook
+
+Put `plan.json` and its scripts in a private Python notebook directory. In this example, the second script can read the first result via `KITABRIDGE_BATCH_DIR/prep/items.json`.
+
+```json
+{
+  "stages": [
+    [{"id":"prep","script":"prepare.py","outputs":["items.json"],"timeout":90}],
+    [{"id":"check","script":"check.py","needs":["prep"],"args":["--small"]}]
+  ]
+}
+```
+
+```sh
+kitabridge --json --target kaggle jobs submit ./notebook --batch plan.json --request-id batch-01 --dry-run
+kitabridge --json --target kaggle jobs submit ./notebook --batch plan.json --request-id draft-01 --no-run
+```
+
+- Remove `--dry-run` from the first command for a single background submission. Review the original cells, which run before the stages. Only referenced scripts are embedded. Install or mount any other dependencies.
+- The second command saves a private version with receipt state `saved`. Click Edit on Kaggle, run the required template cells and the appended setup once, then run the stage cells in order. The live kernel and temporary files persist between stages. Repeating setup starts a new batch. Export interactive results before stopping the session.
+- A single task sees all devices. A two-task stage on a dual-GPU notebook runs concurrently with one visible GPU per process. Tasks have separate working directories and Python interpreters. `needs` references earlier stages only. Failed dependencies skip their dependents. `timeout` is in seconds and `outputs` lists required paths relative to the task directory.
+- Each stage updates `kitabridge-*/batch.json`. Logs live under `<id>/task.log`. For background jobs, `jobs status` reports platform status. Check `batch.state` and `batch.tasks` after `jobs fetch`. A `partial` batch has unsuccessful tasks. An `unverified` report was missing or could not be validated.
 
 ## Connect to a workspace
 
