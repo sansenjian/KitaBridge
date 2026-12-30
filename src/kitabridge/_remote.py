@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 
 def child(root, name):
@@ -35,9 +36,16 @@ def info(path):
 
 def inspect_job(folder):
     status = folder / "status.json"
-    if not status.is_file():
-        return {"state": "unknown"}
-    state = json.loads(status.read_text(encoding="utf8"))
+    for attempt in range(6):
+        try:
+            state = json.loads(status.read_text(encoding="utf8"))
+            break
+        except FileNotFoundError:
+            return {"state": "unknown"}
+        except PermissionError:
+            if sys.platform != "win32" or attempt == 5:
+                raise
+            time.sleep(0.02)
     if state["state"] == "running" and sys.platform == "linux":
         try:
             process = Path("/proc") / str(state["pid"])

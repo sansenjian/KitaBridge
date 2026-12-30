@@ -12,7 +12,15 @@ import time
 def publish(folder, state):
     tmp = folder / "status.tmp"
     tmp.write_text(json.dumps(state), encoding="utf8")
-    tmp.replace(folder / "status.json")
+    # A concurrent reader may briefly prevent replacement on Windows.
+    for attempt in range(6):
+        try:
+            tmp.replace(folder / "status.json")
+            return
+        except PermissionError:
+            if sys.platform != "win32" or attempt == 5:
+                raise
+            time.sleep(0.02)
 
 
 def run(folder, spec):

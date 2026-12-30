@@ -11,7 +11,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from kitabridge import cli, providers as p, dsw
+from kitabridge import cli, providers as p, dsw, _remote, _worker
 from kitabridge.client import CHUNK, Client, checksum, job_spec, safe_output
 
 
@@ -100,6 +100,18 @@ class Workspace(unittest.TestCase):
 
 
 class Providers(unittest.TestCase):
+    def test_windows_status_sharing_violation(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(sys, "platform", "win32"):
+            root = Path(tmp)
+            final = {"state": "paused"}
+            with patch.object(Path, "replace", side_effect=[PermissionError(), None]) as replace:
+                _worker.publish(root, final)
+                self.assertEqual(replace.call_count, 2)
+            with patch.object(Path, "read_text", side_effect=[PermissionError(), json.dumps(final)]):
+                self.assertEqual(_remote.inspect_job(root), final)
+            with patch.object(Path, "read_text", side_effect=PermissionError()), self.assertRaises(PermissionError):
+                _remote.inspect_job(root)
+
     def test_only_safe_fields(self):
         with patch.dict(os.environ, {"AUTODL_TOKEN": "test-value"}):
             with patch.object(p, "api", return_value={"code": "Success", "data": {"list": [
