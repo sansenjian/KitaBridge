@@ -50,7 +50,19 @@ kitabridge --target colab jobs fetch hello-01 --instance-id lab --dest ./results
 
 默认工作目录是 `/content`。作业必须指定会话名称，可用 `--instance-id` 或在目标配置中设置 `instance`。只列出本机官方 CLI 已命名的会话，不接管网页中的未命名会话。运行时释放后临时文件可能丢失，请提前下载。
 
-每次远程调用会启动官方 CLI，分块传输大文件开销较高。官方 CLI 可能将命令和输出记入本地历史，请避免将凭据写进命令。已用 Windows 和 CLI 0.8.1 测过 Colab CPU 的上传、执行、重复请求和结果校验。Google 当前列出的支持平台为 Linux 和 macOS。Colab GPU 尚未实测。
+指定会话名后直接调用 `colab exec -s`，省去单独的会话查询。多个短命令可写进 `steps.json`，用一次 CLI 启动和一次内核请求执行。
+
+```json
+[["python3", "--version"], ["pwd"], ["nvidia-smi", "-L"]]
+```
+
+```sh
+kitabridge --json --target colab exec --instance-id lab --batch steps.json --timeout 90
+```
+
+`--batch` 接收 1 到 64 个参数数组，逐项启动子进程，共用运行时和工作目录。`--timeout` 限制整批的远程执行时间。任一命令失败即停止，查看 `results` 内的退出码、输出和耗时，以及 `skipped` 和 `kernel_pid`。Python 对象、环境变量变更和显存分配不跨子进程保留。运行前可加 `--dry-run` 检查格式。
+
+分块传输大文件仍需多次调用 CLI。官方 CLI 可能将命令和输出记入本地历史，请避免将凭据写进命令。已用 Windows 和 CLI 0.8.1 测过 Colab CPU 的上传、执行、重复请求和结果校验。Google 当前列出的支持平台为 Linux 和 macOS。Colab GPU 尚未实测。
 
 ## Kaggle 私有作业
 

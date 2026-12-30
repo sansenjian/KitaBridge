@@ -2,7 +2,9 @@
 from contextlib import redirect_stdout
 import io
 import json
+from pathlib import Path
 import subprocess
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -70,3 +72,23 @@ class Colab(unittest.TestCase):
     def test_incomplete_reply(self):
         self.proc.side_effect = [self.response(CPU), self.response("unframed private-endpoint")]
         self.call("exec", "--", "true", error="invalid_colab_reply")
+
+    def test_named_batch_only_starts_one_cli(self):
+        plan = Path(self.enterContext(tempfile.TemporaryDirectory())) / "commands.json"
+        plan.write_text(json.dumps([["python3", "--version"], ["pwd"]]))
+        self.proc.return_value = self.response('kitabridge-abc\n{"data":{"rc":0}}\nkitabridge-abc')
+        with patch.object(colab.secrets, "token_hex", return_value="abc"):
+            self.call("exec", "--instance-id", "alpha", "--batch", str(plan))
+        self.proc.assert_called_once()
+        self.assertEqual(self.proc.call_args.args[0][1:4], ["exec", "-s", "alpha"])
+        self.assertIn(b"exec_batch", self.proc.call_args.kwargs["input"])
+        self.proc.return_value = self.response("Session 'alpha' not found.", rc=1)
+        self.call("doctor", "--instance-id", "alpha", error="no_running_instance")
+
+    def test_reject_bad_plan_before_connecting(self):
+        plan = Path(self.enterContext(tempfile.TemporaryDirectory())) / "commands.json"
+        for value in [[], ["echo ok"], [[]], [[None]], [[""]], [["echo", 0]], [["pwd"]] * 65]:
+            plan.write_text(json.dumps(value))
+            self.call("exec", "--batch", str(plan), error="invalid_batch")
+        self.call("exec", "--batch", str(plan), "--", "true", error="invalid_arguments")
+        self.proc.assert_not_called()

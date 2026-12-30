@@ -27,6 +27,21 @@ class Workspace(unittest.TestCase):
         self.client = Client(cfg, stream)
         self.client.root = str(self.root)
 
+    def test_sequential_batch(self):
+        commands = [[sys.executable, "-c", code] for code in (
+            "open('checkpoint', 'w').write('first')",
+            "print(open('checkpoint').read())",
+            "raise SystemExit(7)",
+            "open('unexpected', 'w').close()",
+        )]
+        report = self.client.call("exec_batch", commands=commands, timeout=20)
+        self.assertEqual([item["rc"] for item in report["results"]], [0, 0, 7])
+        self.assertEqual(report["results"][1]["text"].strip(), "first")
+        self.assertEqual((report["rc"], report["skipped"]), (7, 1))
+        self.assertFalse((self.root / "unexpected").exists())
+        timed = self.client.call("exec_batch", commands=commands, timeout=0)
+        self.assertEqual((timed["rc"], timed["skipped"]), (124, 3))
+
     def test_one_stream_exec_and_transfer(self):
         src = self.root / "file"
         src.write_bytes(b"abc" * CHUNK)

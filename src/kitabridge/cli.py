@@ -45,6 +45,7 @@ def parser():
     add(commands, "ls", "list up to 500 workspace names").add_argument("path", nargs="?", default="")
     cmd = add(commands, "exec", "execute an explicit argv after --", True)
     cmd.add_argument("--timeout", type=int, default=90)
+    cmd.add_argument("--batch", type=Path, metavar="PLAN", help="Colab: run a JSON list of argv arrays in one call")
     cmd.add_argument("argv", nargs=argparse.REMAINDER)
     for op, desc in (("put", "upload a file"), ("get", "download a file")):
         cmd = add(commands, op, desc + " and verify SHA-256", True)
@@ -123,8 +124,13 @@ def dispatch(args):
     elif cmd == "exec":
         if args.argv[:1] == ["--"]:
             args.argv.pop(0)
-        if not args.argv or args.timeout < 1:
+        if args.timeout < 1 or bool(args.argv) == (args.batch is not None):
             raise BridgeError("invalid_arguments")
+        if args.batch is not None:
+            if cfg["provider"] != "colab":
+                raise BridgeError("colab_only")
+            from .colab import read_batch
+            commands = read_batch(args.batch)
     elif cmd == "put":
         if not Path(args.source).is_file():
             raise BridgeError("not_found")
@@ -138,7 +144,13 @@ def dispatch(args):
             raise BridgeError("unsupported_login")
         from .dsw import login
         return login(cfg)
-    cfg = resolve(cfg)
+    # A named Colab exec already checks the session. Discovery is needed for
+    # automatic selection and explicit resolve, not for each command.
+    if cfg["provider"] == "colab" and "instance" in cfg and cmd != "targets":
+        from .colab import validate_name
+        validate_name(cfg["instance"])
+    else:
+        cfg = resolve(cfg)
     identity = dict(provider=cfg["provider"], target=cfg["name"], instance=cfg.get("instance"))
     if cmd == "targets":
         return identity
@@ -149,6 +161,8 @@ def dispatch(args):
         if cmd == "ls":
             return client.call("ls", path=relative(args.path) if args.path else "")
         if cmd == "exec":
+            if args.batch is not None:
+                return client.call("exec_batch", commands=commands, timeout=args.timeout)
             return client.call("exec", argv=args.argv, timeout=args.timeout)
         if cmd == "put":
             return client.put(Path(args.source), args.dest, args.replace)

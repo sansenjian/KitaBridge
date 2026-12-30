@@ -101,6 +101,25 @@ def handle(p):
         raise ValueError
     if op == "doctor":
         return dict(ready=True, python=sys.version.split()[0], free_bytes=shutil.disk_usage(root).free)
+    if op == "exec_batch":
+        deadline = time.monotonic() + p["timeout"]
+        results = []
+        for index, argv in enumerate(p["commands"]):
+            start = time.monotonic()
+            remaining = deadline - start
+            try:
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(argv, 0)
+                item = handle(dict(p, op="exec", argv=argv, timeout=remaining))
+            except subprocess.TimeoutExpired:
+                item = dict(rc=124, error="timeout")
+            except OSError:
+                item = dict(rc=126, error="exec_failed")
+            results.append(dict(item, index=index, seconds=round(time.monotonic() - start, 4)))
+            if item["rc"]:
+                break
+        return dict(rc=results[-1]["rc"], kernel_pid=os.getpid(), results=results,
+                    skipped=len(p["commands"]) - len(results))
     if op == "exec":
         with tempfile.TemporaryFile() as f:
             result = subprocess.run(p["argv"], cwd=root, timeout=p["timeout"], stdin=subprocess.DEVNULL,

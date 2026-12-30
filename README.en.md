@@ -79,6 +79,18 @@ kitabridge --target colab jobs fetch hello-01 --instance-id lab --dest ./results
 
 The default root is `/content`. Pin jobs with `--instance-id` or configure `instance` on the target. Discovery skips runtimes without local CLI names. Download artifacts before the runtime ends. Each RPC starts a CLI process, so large chunked transfers can be slow. The CLI can keep code and output in local history. Keep credentials out of commands.
 
+Named commands go straight to `colab exec -s` without a separate discovery call. Save a list of 1 to 64 argv arrays in `steps.json` to use one CLI process and one kernel request.
+
+```json
+[["python3", "--version"], ["pwd"], ["nvidia-smi", "-L"]]
+```
+
+```sh
+kitabridge --json --target colab exec --instance-id lab --batch steps.json --timeout 90
+```
+
+Commands run sequentially in separate processes in the same runtime and working directory. The timeout applies to the whole remote batch. The first failure stops execution. Check `results` for exit codes, output and timings, plus `skipped` and `kernel_pid`. Python objects, environment changes and GPU allocations do not persist between processes. Add `--dry-run` for offline validation.
+
 Live verification covered CPU uploads, execution, duplicate requests and output verification on Windows with CLI 0.8.1. Google lists Linux and macOS as supported platforms. Colab GPU sessions remain untested.
 
 ## Kaggle notebooks

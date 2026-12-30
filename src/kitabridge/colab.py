@@ -55,9 +55,27 @@ def sessions():
     return rows
 
 
-def select(wanted):
-    if wanted is not None and (not isinstance(wanted, str) or not re.fullmatch(NAME, wanted)):
+def read_batch(path):
+    try:
+        commands = json.loads(path.read_bytes())
+    except (OSError, ValueError):
+        raise BridgeError("invalid_batch") from None
+    if (not isinstance(commands, list) or not 1 <= len(commands) <= 64
+            or any(not isinstance(argv, list) or not argv or not argv[0]
+                   or not all(isinstance(arg, str) and "\0" not in arg for arg in argv)
+                   for argv in commands)):
+        raise BridgeError("invalid_batch")
+    return commands
+
+
+def validate_name(name):
+    if not isinstance(name, str) or not re.fullmatch(NAME, name):
         raise BridgeError("invalid_instance")
+
+
+def select(wanted):
+    if wanted is not None:
+        validate_name(wanted)
     names = [row["id"] for row in sessions() if not wanted or row["id"] == wanted]
     if not names:
         raise BridgeError("no_running_instance")
