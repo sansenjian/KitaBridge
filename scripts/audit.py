@@ -11,7 +11,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = {"src/kitabridge/" + x + ".py" for x in
            ("__init__", "__main__", "_remote", "_worker", "cli", "providers", "client", "dsw", "kaggle_jobs")}
-FILES = SOURCES | {".gitattributes", ".gitignore", "README.md", "LICENSE", "SECURITY.md",
+FILES = SOURCES | {".gitattributes", ".gitignore", "README.md", "README.en.md", "LICENSE", "SECURITY.md",
                    "CONTRIBUTING.md", "pyproject.toml", ".github/workflows/ci.yml", "examples/demo.json",
                    "tests/test_contract.py", "tests/test_kaggle.py", "skills/kitabridge/SKILL.md", "scripts/audit.py"}
 SECRET = re.compile(

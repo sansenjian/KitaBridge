@@ -4,6 +4,7 @@
 !/.gitattributes
 !/pyproject.toml
 !/README.md
+!/README.en.md
 !/LICENSE
 !/CONTRIBUTING.md
 !/SECURITY.md
