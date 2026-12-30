@@ -137,13 +137,24 @@ class Providers(unittest.TestCase):
             ctx.request.get.return_value.json.return_value = {"started": True}
             ctx.request.post.return_value.json.return_value = {"id": "abc"}
             page.evaluate.return_value = repr('{"data":{"ready":true}}')
-            with dsw.session(dict(instance="dsw-1", url=page.url, storage=__file__)) as run:
+            with dsw.session(dict(instance="dsw-opaque", url=page.url, storage=__file__)) as run:
                 self.assertTrue(run("pass", 5)["data"]["ready"])
                 page.evaluate.side_effect = RuntimeError("private")
                 with self.assertRaisesRegex(p.BridgeError, "outcome_unknown"):
                     run("pass", 1)
             ctx.request.delete.assert_called_once()
             browser.close.assert_called_once()
+
+    def test_gateway_redirects(self):
+        cfg = dict(instance="dsw-opaque", url="https://example.aliyun.com/dsw-1/lab", storage=__file__)
+        for url, code in [("https://example.aliyun.com/dsw-2/lab", "instance_mismatch"),
+                          ("https://login.aliyun.com/login", "auth_required")]:
+            with patch.object(dsw, "browser_api") as pw:
+                ctx = pw.return_value.__enter__.return_value.chromium.launch.return_value.new_context.return_value
+                ctx.new_page.return_value.url = url
+                with self.assertRaisesRegex(p.BridgeError, code), dsw.session(cfg):
+                    self.fail("redirect should have been refused")
+                ctx.request.post.assert_not_called()
 
     def test_dry_run(self):
         with patch.object(cli, "resolve", side_effect=AssertionError("network")), patch.object(cli, "config", return_value={}):

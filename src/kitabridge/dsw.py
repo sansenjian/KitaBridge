@@ -19,6 +19,17 @@ def trusted(url):
                     for d in ("aliyun.com", "aliyuncs.com", "modelscope.cn")))
 
 
+def gateway_route(url):
+    """The platform ID is opaque. Pin the numeric route from that notebook's URL."""
+    u = urlsplit(url)
+    if u.hostname in ("account.aliyun.com", "login.aliyun.com"):
+        raise BridgeError("auth_required")
+    match = re.match(r"^/(dsw-\d+)/lab(?:/|$)", u.path)
+    if not trusted(url) or not match:
+        raise BridgeError("unexpected_gateway")
+    return match[1]
+
+
 def browser_api():
     try:
         from playwright.sync_api import sync_playwright
@@ -86,20 +97,18 @@ def session(cfg):
     storage = Path(cfg["storage"]).expanduser()
     if not storage.is_file():
         raise BridgeError("auth_required")
-    if not trusted(cfg["url"]):
-        raise BridgeError("unexpected_gateway")
+    expected_route = gateway_route(cfg["url"])
     with browser_api() as pw:
         browser = pw.chromium.launch(channel="chrome", headless=True)
         try:
             ctx = browser.new_context(storage_state=str(storage))
             page = ctx.new_page()
             page.goto(cfg["url"], wait_until="domcontentloaded", timeout=60000)
-            page.wait_for_url(re.compile(r"^https://[^/]+/dsw-\d+/lab"), timeout=30000)
-            if not trusted(page.url):
-                raise BridgeError("unexpected_gateway")
+            page.wait_for_url(re.compile(r"^https://(?:[^/]+/dsw-\d+/lab|(?:login|account)\.aliyun\.com/)"),
+                              timeout=30000)
             url = urlsplit(page.url)
-            instance = url.path.split("/")[1]
-            if str(cfg["instance"]).startswith("dsw-") and instance != str(cfg["instance"]):
+            instance = gateway_route(page.url)
+            if instance != expected_route:
                 raise BridgeError("instance_mismatch")
             api = f"https://{url.netloc}/{instance}/api"
             status = ctx.request.get(api + "/status", max_redirects=0)
