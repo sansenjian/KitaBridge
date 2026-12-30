@@ -30,10 +30,19 @@ class KaggleBatch:
         env = dict(os.environ, KITABRIDGE_BATCH_DIR=str(self.root), KITABRIDGE_TASK_ID=key,
                    KITABRIDGE_OUTPUT_DIR=str(out), KITABRIDGE_SESSION=self.session)
         if slot is not None:
-            devices = env.get("CUDA_VISIBLE_DEVICES", "0,1").split(",")
-            if slot >= len(devices) or not devices[slot].strip():
+            raw = env.get("CUDA_VISIBLE_DEVICES")
+            if raw is not None:
+                devices = [d.strip() for d in raw.split(",") if d.strip()]
+            else:
+                try:
+                    out_gpu = subprocess.check_output(["nvidia-smi", "-L"], text=True, timeout=10)
+                    count = sum(1 for line in out_gpu.splitlines() if line.strip().startswith("GPU "))
+                    devices = [str(i) for i in range(count)]
+                except (OSError, subprocess.SubprocessError):
+                    devices = []
+            if slot >= len(devices):
                 return dict(id=key, state="failed", error="missing_gpu_slot")
-            env["CUDA_VISIBLE_DEVICES"] = devices[slot].strip()
+            env["CUDA_VISIBLE_DEVICES"] = devices[slot]
         start = time.monotonic()
         info = dict(id=key, state="failed", gpu_slot=slot)
         with tempfile.TemporaryDirectory() as tmp, (out / "task.log").open("wb") as log:

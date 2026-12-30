@@ -42,8 +42,12 @@ def _batch(folder, manifest, code, meta):
     for stage in stages:
         if not isinstance(stage, list) or not 1 <= len(stage) <= 2:
             raise BridgeError("invalid_stage")
-        if len(stage) == 2 and meta.get("enable_gpu") is not True:
-            raise BridgeError("dual_gpu_required")
+        if len(stage) == 2:
+            shape = str(meta.get("machine_shape") or "")
+            # Kaggle uses "NvidiaTeslaT4" for both T4x1 and T4x2, so reject known single-GPU/CPU shapes here
+            # and verify actual CUDA slot count at runtime in _kaggle_batch.py.
+            if meta.get("enable_gpu") is not True or shape in ("NvidiaTeslaP100", "P100", "None", "Cpu", "CPU"):
+                raise BridgeError("dual_gpu_required")
         ids = []
         for task in stage:
             if not isinstance(task, dict) or set(task) - {"id", "script", "args", "timeout", "needs", "outputs"}:
@@ -233,6 +237,21 @@ def _batch_status(folder, outputs, stages):
         return {"state": "unverified", "error": "invalid_batch_report"}
 
 
+def _classify_error(exc):
+    if isinstance(exc, TimeoutError):
+        return "timeout"
+    msg = str(exc).lower()
+    if "404" in msg or "cannot access kernel" in msg or "not found" in msg:
+        return "not_found"
+    if "401" in msg or "403" in msg or "unauthorized" in msg or "forbidden" in msg:
+        return "auth_required"
+    if "429" in msg or "too many requests" in msg or "rate limit" in msg:
+        return "rate_limited"
+    if "timed out" in msg or "timeout" in msg:
+        return "timeout"
+    return "kaggle_operation_failed"
+
+
 def dispatch(args):
     # Keep SDK prompts, raw HTTP failures and download progress out of JSON output.
     with open(os.devnull, "w") as sink, redirect_stdout(sink), redirect_stderr(sink):
@@ -240,8 +259,10 @@ def dispatch(args):
             return _run(args)
         except BridgeError:
             raise
-        except (Exception, SystemExit):
+        except SystemExit:
             raise BridgeError("kaggle_operation_failed") from None
+        except Exception as exc:
+            raise BridgeError(_classify_error(exc)) from None
 
 
 def _run(args):
@@ -272,11 +293,24 @@ def _run(args):
         log = api.kernels_logs(ref)
         from .cli import redact
         tail = redact(log).encode("utf8")[-65536:]
-        return dict(kernel=ref, text=tail.decode("utf8", "ignore"))
-    status = api.kernels_status(ref).status.name
+        text = tail.decode("utf8", "ignore")
+        payload = dict(kernel=ref, text=text)
+        # Interactive Quick Save logs only capture nbconvert stderr, not cell stdout.
+        if "[NbConvertApp] Converting notebook" in text and '"stream_name":"stdout"' not in text:
+            payload["note"] = "nbconvert_only_no_cell_stdout"
+        return payload
+    resp = api.kernels_status(ref)
+    status = resp.status.name
     state = {"COMPLETE": "completed", "ERROR": "failed"}.get(status, status.lower())
     if args.action == "status":
-        return dict(kernel=ref, state=state)
+        payload = dict(kernel=ref, state=state)
+        if failure := getattr(resp, "failure_message", None):
+            from .cli import redact
+            payload["failure"] = redact(str(failure))[:512]
+        if ref.count("/") == 2 and state == "completed":
+            # Kaggle reports COMPLETE even for --no-run Quick Save versions; verify outputs via fetch.
+            payload["note"] = "verify_outputs_with_fetch"
+        return payload
     if state != "completed":
         raise BridgeError("job_incomplete")
     dest = args.dest.resolve()

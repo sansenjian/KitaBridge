@@ -189,8 +189,40 @@ class Kaggle(unittest.TestCase):
         data = self.call("jobs", "logs", "example/demo/2")
         self.assertNotIn("private-value", data["text"])
         self.assertIn("keep this", data["text"])
+        self.assertNotIn("note", data)
+        self.sdk.kernels_logs.return_value = '[{"stream_name":"stderr","data":"[NbConvertApp] Converting notebook x.ipynb to html"}]'
+        self.assertEqual(self.call("jobs", "logs", "example/demo/2")["note"], "nbconvert_only_no_cell_stdout")
         self.sdk.kernels_status.side_effect = ValueError("SDK details")
         self.call("jobs", "status", "example/demo", error="kaggle_operation_failed")
+        self.sdk.kernels_status.side_effect = ValueError("Cannot access kernel 'example/missing' (not found)")
+        self.call("jobs", "status", "example/missing", error="not_found")
+        self.sdk.kernels_status.side_effect = ValueError("HTTP 429 Too Many Requests")
+        self.call("jobs", "status", "example/demo", error="rate_limited")
+        self.sdk.kernels_status.side_effect = TimeoutError("slow")
+        self.call("jobs", "status", "example/demo", error="timeout")
+
+    def test_status_pinned_note_and_failure_message(self):
+        self.sdk.kernels_status.return_value = SimpleNamespace(
+            status=SimpleNamespace(name="COMPLETE"), failure_message=None
+        )
+        self.assertEqual(self.call("jobs", "status", "example/demo/3")["note"], "verify_outputs_with_fetch")
+        self.assertNotIn("note", self.call("jobs", "status", "example/demo"))
+        self.sdk.kernels_status.return_value = SimpleNamespace(
+            status=SimpleNamespace(name="ERROR"), failure_message="token=secret boom"
+        )
+        data = self.call("jobs", "status", "example/demo")
+        self.assertEqual(data["state"], "failed")
+        self.assertNotIn("secret", data["failure"])
+        self.assertIn("token=[redacted]", data["failure"])
+
+    def test_batch_rejects_known_single_gpu_shape(self):
+        a = dict(id="a", script="demo.py")
+        b = dict(id="b", script="demo.py")
+        args = self.batch([[a, b]])
+        meta = json.loads(self.meta.read_text())
+        meta["machine_shape"] = "NvidiaTeslaP100"
+        self.meta.write_text(json.dumps(meta))
+        self.call(*args, "--dry-run", error="dual_gpu_required")
 
     def test_fetch(self):
         dest = self.root / "out"
