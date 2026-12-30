@@ -19,7 +19,7 @@ KitaBridge 是一款云端作业命令行工具。你可以用它连接已启动
 已安装 Git 和 uv 时，可直接安装带魔搭和 Kaggle 支持的发布版。
 
 ```sh
-uv tool install "kitabridge[modelscope,kaggle] @ git+https://github.com/sansenjian/KitaBridge.git@v0.4.0"
+uv tool install "kitabridge[modelscope,kaggle] @ git+https://github.com/sansenjian/KitaBridge.git@v0.5.0"
 kitabridge --json doctor
 ```
 

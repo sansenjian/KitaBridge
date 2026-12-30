@@ -29,7 +29,7 @@ This covers client reconnection while the instance stays running. Kaggle live ch
 Install from the tagged GitHub release with Python, Git and uv.
 
 ```sh
-uv tool install "kitabridge[modelscope,kaggle] @ git+https://github.com/sansenjian/KitaBridge.git@v0.4.0"
+uv tool install "kitabridge[modelscope,kaggle] @ git+https://github.com/sansenjian/KitaBridge.git@v0.5.0"
 kitabridge --json doctor
 ```
 

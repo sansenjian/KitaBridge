@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kitabridge"
-version = "0.4.0"
+version = "0.5.0"
 description = "Connect to ModelScope DSW, AutoDL, SSH and Google Colab workspaces and manage private Kaggle notebooks"
 readme = "README.md"
 requires-python = ">=3.11"
