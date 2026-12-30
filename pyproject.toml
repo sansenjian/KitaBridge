@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kitabridge"
-version = "0.1.0"
-description = "Attach to existing ModelScope DSW, AutoDL and SSH workspaces from one CLI"
+version = "0.2.0"
+description = "Connect to ModelScope DSW, AutoDL and SSH workspaces and manage private Kaggle notebooks"
 readme = "README.md"
 requires-python = ">=3.11"
 license = {file = "LICENSE"}
@@ -13,6 +13,7 @@ dependencies = []
 
 [project.optional-dependencies]
 modelscope = ["playwright>=1.45,<2"]
+kaggle = ["kaggle>=2.2.6,<3"]
 
 [project.scripts]
 kitabridge = "kitabridge.cli:main"

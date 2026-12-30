@@ -4,19 +4,20 @@ from pathlib import Path
 import re
 import subprocess
 import tarfile
+import tomllib
 import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = {"src/kitabridge/" + x + ".py" for x in
-           ("__init__", "__main__", "_remote", "_worker", "cli", "providers", "client", "dsw")}
+           ("__init__", "__main__", "_remote", "_worker", "cli", "providers", "client", "dsw", "kaggle_jobs")}
 FILES = SOURCES | {".gitattributes", ".gitignore", "README.md", "LICENSE", "SECURITY.md",
                    "CONTRIBUTING.md", "pyproject.toml", ".github/workflows/ci.yml", "examples/demo.json",
-                   "tests/test_contract.py", "skills/kitabridge/SKILL.md", "scripts/audit.py"}
+                   "tests/test_contract.py", "tests/test_kaggle.py", "skills/kitabridge/SKILL.md", "scripts/audit.py"}
 SECRET = re.compile(
     r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|(?:github_pat_|gh[pousr]_)[a-zA-Z0-9_]{20,}|"
     r"AKIA[A-Z0-9]{16}|(?i:bearer\s+[a-z0-9_.-]{24,}|[?&](?:authcode|access_token|signature)=[^\s&]{8,}|"
-    r"(?:AUTODL_TOKEN|password|cookie|api_key)\s*[:=]\s*[\"']?[a-z0-9_+/=-]{20,})"
+    r"KGAT_[a-z0-9_-]{16,}|(?:AUTODL_TOKEN|KAGGLE_API_TOKEN|KAGGLE_KEY|password|cookie|api_key)\s*[:=]\s*[\"']?[a-z0-9_+/=-]{20,})"
 )
 
 
@@ -94,7 +95,8 @@ def main():
             check("commit", git("cat-file", "commit", sha))
         print("history", len(commits), "commits checked")
     if args.dist:
-        for pattern in ("*.whl", "*.tar.gz"):
+        version = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf8"))["project"]["version"]
+        for pattern in (f"kitabridge-{version}-*.whl", f"kitabridge-{version}.tar.gz"):
             files = list((ROOT / "dist").glob(pattern))
             if not files:
                 raise SystemExit("Missing " + pattern)

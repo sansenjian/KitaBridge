@@ -1,14 +1,15 @@
 # KitaBridge
 
-Connect to an existing ModelScope DSW notebook, AutoDL instance or Linux SSH host. Upload a file, submit a background job once, reconnect by ID and fetch verified outputs. MIT licensed. No machine learning stack required.
+Connect to a ModelScope DSW notebook, AutoDL instance or Linux SSH host. Manage private Kaggle notebook versions from the same CLI. MIT licensed. No machine learning stack required.
 
 | Provider | Discovery | Execution | Requirements |
 | --- | --- | --- | --- |
 | ModelScope DSW | Running notebook ID | Jupyter REST and kernel channels, one temporary kernel per invocation | Local Chrome, Playwright, manual login |
 | AutoDL | Instance list and snapshot | OpenSSH via current proxy host and port | API token and verified SSH access |
 | SSH | Local aliases | OpenSSH with strict host key checks | Verified host and non-interactive key access |
+| Kaggle | Your notebooks by page | Private notebook or script jobs, logs and versioned downloads | Optional Kaggle SDK and local Kaggle login |
 
-The client needs Python 3.11+. The remote host needs Linux with Python 3.9+ and a writable workspace. Browser automation is optional. The hosted notebook interface may change. No instance creation, automatic shutdown, release or billing operations.
+The client needs Python 3.11+. Workspace connections require a Linux host with Python 3.9+ and a writable directory. Kaggle uses the hosted notebook API. Browser automation is optional. No instance creation, automatic shutdown, release or billing operations.
 
 ## Validation
 
@@ -25,7 +26,7 @@ This covers client reconnection while the instance stays running. Fresh interact
 Install from the tagged GitHub release with Python, Git and uv.
 
 ```sh
-uv tool install "kitabridge[modelscope] @ git+https://github.com/sansenjian/KitaBridge.git@v0.1.0"
+uv tool install "kitabridge[modelscope,kaggle] @ git+https://github.com/sansenjian/KitaBridge.git@v0.2.0"
 kitabridge --json doctor
 ```
 
@@ -58,7 +59,29 @@ root = "/root/autodl-tmp"
 
 Choose SSH connection options in your user SSH config or add `user`, `port` and `key` (path only) to the alias. Verify the host fingerprint separately before using the CLI. OpenSSH agent forwarding and port forwarding are disabled. The target's absolute workspace root must exist.
 
-## Connect
+## Kaggle notebooks
+
+Install `.[kaggle]` from a checkout or use the tagged install above. Sign in with the official Kaggle CLI using `kaggle auth login`. The SDK manages credentials outside the project. Use `--target kaggle doctor` to check access and `targets list` to list your notebooks.
+
+```sh
+kitabridge --json --target kaggle doctor
+kitabridge --json targets list --provider kaggle --page 1
+kitabridge --json --target kaggle jobs submit ./notebook --request-id example-01 --dry-run
+```
+
+The input directory contains [Kaggle metadata](https://github.com/Kaggle/kaggle-cli/blob/main/docs/kernels.md) in `kernel-metadata.json` and the named `.ipynb` or `.py` file. Set `id` to `owner/slug` and `is_private` to JSON `true`. Review the code, notebook cells and data references first. Dry runs are local. Removing `--dry-run` submits these two files and requests execution, which can consume quota.
+
+```sh
+kitabridge --target kaggle jobs status example-01
+kitabridge --target kaggle jobs logs example-01
+kitabridge --target kaggle jobs fetch example-01 --dest ./results-v1
+```
+
+KitaBridge stores a local receipt under `~/.kitabridge/kaggle/` before submitting. On the same client, reusing the request ID with identical input returns the original receipt. Changed input conflicts. A lost acknowledgement leaves the outcome unknown and prevents automatic resubmission. Check the Kaggle version history before starting another run. Keep request IDs unique across accounts on a shared client.
+
+Use `owner/slug/version` in place of a receipt ID when reconnecting from another machine. Status and logs also accept `owner/slug` for the latest version. Fetch requires a completed, pinned version, at least one non-log output and a new destination directory. The manifest reports locally computed SHA-256 hashes and sizes. Kaggle does not provide remote SHA-256 verification here. Workspace commands such as `exec`, `put` and `get` are unavailable for Kaggle.
+
+## Connect to a workspace
 
 **ModelScope.** Run `kitabridge login` in a local terminal. Complete login and any challenges yourself in Chrome, open the running notebook's JupyterLab and return to the prompt. Local files default to `~/.kitabridge/cookie.txt` and `~/.kitabridge/gateway.json`. The first contains the Cookie request header value and the second is Playwright storage state. Existing sessions can use `MS_COOKIE_FILE` and `MS_GATEWAY_STORAGE` paths. A new login overwrites those selected files. Use a dedicated, private directory. Browser cookies are never job inputs.
 
@@ -75,7 +98,7 @@ kitabridge --json --target lab ls
 kitabridge --json --target lab exec -- python3 --version
 ```
 
-## Transfer and run
+## Workspace transfers and jobs
 
 Remote paths are relative to the selected workspace. A partial file is keyed by the source digest. Transfer retries use 512 KiB chunks. Existing identical files are reused. Different content requires `--replace`. A damaged partial upload returns `wrong_partial`. Inspect that partial before removing it or choose a new destination. Supply `get --sha256` to verify against a separately known digest.
 

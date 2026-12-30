@@ -19,7 +19,7 @@ class Parser(argparse.ArgumentParser):
 
 
 def parser():
-    p = Parser(prog="kitabridge", description="Connect to existing Linux workspaces. No provisioning.")
+    p = Parser(prog="kitabridge", description="Connect to existing Linux workspaces or run private Kaggle notebooks.")
     p.add_argument("--version", action="version", version=__version__)
     p.add_argument("--json", action="store_true", help="single JSON envelope on stdout")
     p.add_argument("--target", help="configured alias or provider")
@@ -39,7 +39,7 @@ def parser():
     group = commands.add_parser("targets", help="list aliases, discover or resolve existing instances")
     targets = group.add_subparsers(dest="action", required=True)
     add(targets, "list", "show configured aliases or discover a provider page").add_argument(
-        "--provider", choices=["modelscope", "autodl", "ssh"])
+        "--provider", choices=["modelscope", "autodl", "ssh", "kaggle"])
     targets.choices["list"].add_argument("--page", type=int, default=1)
     add(targets, "resolve", "resolve a target without displaying its endpoint")
     add(commands, "ls", "list up to 500 workspace names").add_argument("path", nargs="?", default="")
@@ -56,7 +56,7 @@ def parser():
     jobs = commands.add_parser("jobs", help="submit, inspect, read logs and fetch artifacts")
     group = jobs.add_subparsers(dest="action", required=True)
     cmd = add(group, "submit", "start one background job per request ID", True)
-    cmd.add_argument("spec", type=Path)
+    cmd.add_argument("spec", type=Path, help="Job JSON file or private Kaggle kernel directory")
     cmd.add_argument("--request-id", required=True)
     for name, desc in (("status", "read persisted state"), ("logs", "tail 64 KiB"), ("fetch", "verify outputs")):
         cmd = add(group, name, desc, name == "fetch")
@@ -68,9 +68,10 @@ def parser():
 
 def redact(value):
     if isinstance(value, str):
-        token = os.environ.get("AUTODL_TOKEN")
-        if token:
-            value = value.replace(token, "[redacted]")
+        for key in ("AUTODL_TOKEN", "KAGGLE_API_TOKEN", "KAGGLE_KEY"):
+            if token := os.environ.get(key):
+                value = value.replace(token, "[redacted]")
+        value = re.sub(r"KGAT_[A-Za-z0-9_-]+", "[redacted]", value)
         value = re.sub(r"(?i)https?://\S+\?\S+", "[signed-url]", value)
         return re.sub(r'(?im)(authorization|cookie|password|token|api[_-]?key)["\s]*[:=].*',
                       r"\1=[redacted]", value)
@@ -86,7 +87,8 @@ def dispatch(args):
     if cmd == "doctor" and not args.target:
         return dict(version=__version__, offline=True, auth="not_required", ssh=bool(shutil.which("ssh")),
                     playwright=importlib.util.find_spec("playwright") is not None, targets=sorted(config()))
-    if cmd == "targets" and args.action == "list":
+    listing = cmd == "targets" and args.action == "list"
+    if listing:
         if args.page < 1:
             raise BridgeError("invalid_page")
         if not args.provider and not args.target:
@@ -94,8 +96,13 @@ def dispatch(args):
         cfg = target(args.target or args.provider)
         if args.provider and cfg["provider"] != args.provider:
             raise BridgeError("provider_mismatch")
+    else:
+        cfg = target(args.target or ("modelscope" if cmd == "login" else ""))
+    if cfg["provider"] == "kaggle":
+        from .kaggle_jobs import dispatch as kaggle_dispatch
+        return kaggle_dispatch(args)
+    if listing:
         return dict(page=args.page, items=discover(cfg, args.page))
-    cfg = target(args.target or ("modelscope" if cmd == "login" else ""))
     if args.instance_id:
         if cfg["provider"] == "ssh":
             raise BridgeError("unexpected_instance")
