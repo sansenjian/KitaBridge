@@ -39,7 +39,7 @@ def parser():
     group = commands.add_parser("targets", help="list aliases, discover or resolve existing instances")
     targets = group.add_subparsers(dest="action", required=True)
     add(targets, "list", "show configured aliases or discover a provider page").add_argument(
-        "--provider", choices=["modelscope", "autodl", "ssh", "kaggle"])
+        "--provider", choices=["modelscope", "autodl", "ssh", "kaggle", "colab"])
     targets.choices["list"].add_argument("--page", type=int, default=1)
     add(targets, "resolve", "resolve a target without displaying its endpoint")
     add(commands, "ls", "list up to 500 workspace names").add_argument("path", nargs="?", default="")
@@ -74,6 +74,7 @@ def redact(value):
             if token := os.environ.get(key):
                 value = value.replace(token, "[redacted]")
         value = re.sub(r"KGAT_[A-Za-z0-9_-]+", "[redacted]", value)
+        value = re.sub(r"(?:ya29\.|1//)[\w.-]{20,}", "[redacted]", value)
         value = re.sub(r"(?i)https?://\S+\?\S+", "[signed-url]", value)
         return re.sub(r'(?im)(authorization|cookie|password|token|api[_-]?key)["\s]*[:=].*',
                       r"\1=[redacted]", value)

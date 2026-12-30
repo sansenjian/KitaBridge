@@ -2,7 +2,7 @@
 
 **简体中文** | [English](README.en.md)
 
-KitaBridge 是一款云端作业命令行工具。你可以用它连接已启动的魔搭 DSW、AutoDL 实例或 Linux SSH 主机，也可以提交和管理 Kaggle 私有 Notebook。断线后，通过原请求 ID 查询进度、查看日志和下载结果。
+KitaBridge 是一款云端作业命令行工具。你可以用它连接已启动的魔搭 DSW、AutoDL、Google Colab 会话或 Linux SSH 主机，也可以提交和管理 Kaggle 私有 Notebook。断线后，通过原请求 ID 查询进度、查看日志和下载结果。
 
 | 平台 | 如何定位目标 | 如何执行 | 本机准备 |
 | --- | --- | --- | --- |
@@ -10,6 +10,7 @@ KitaBridge 是一款云端作业命令行工具。你可以用它连接已启动
 | AutoDL | 实例列表和快照 | 通过当前代理地址和端口连接 OpenSSH | API 令牌、已验证的 SSH 密钥登录 |
 | 通用 SSH | 本地配置的别名 | OpenSSH，严格检查主机密钥 | 已确认的主机指纹和非交互式密钥登录 |
 | Kaggle | 分页列出自己的 Notebook | 提交私有 Notebook 或脚本，按版本查看日志和下载结果 | Kaggle SDK 和本机 Kaggle 登录态 |
+| Google Colab | 官方 CLI 已命名的会话 | 远程命令、校验传输、后台作业和结果回收 | 单独安装 google-colab-cli |
 
 客户端需要 Python 3.11 或更高版本。魔搭、AutoDL 和 SSH 的远端工作区需要 Linux、Python 3.9 或更高版本以及可写目录。Kaggle 走平台托管的 Notebook API。实例的创建、关机、释放和计费由各平台管理。
 
@@ -18,7 +19,7 @@ KitaBridge 是一款云端作业命令行工具。你可以用它连接已启动
 已安装 Git 和 uv 时，可直接安装带魔搭和 Kaggle 支持的发布版。
 
 ```sh
-uv tool install "kitabridge[modelscope,kaggle] @ git+https://github.com/sansenjian/KitaBridge.git@v0.3.0"
+uv tool install "kitabridge[modelscope,kaggle] @ git+https://github.com/sansenjian/KitaBridge.git@v0.4.0"
 kitabridge --json doctor
 ```
 
@@ -31,6 +32,25 @@ python -m pip install .
 ```
 
 `kitabridge --json doctor` 只检查本地环境。指定 `--target` 后，`doctor` 会访问对应平台。运行 `kitabridge --help` 查看完整命令。
+
+## Google Colab
+
+先安装 [Google 官方 CLI](https://github.com/googlecolab/google-colab-cli)，通过 `colab sessions` 完成登录。KitaBridge 将使用当前 PATH 中的 `colab`，无需配置密钥。下例假设已有名为 `lab` 的会话。需要新建 CPU 会话时可单独执行 `colab new -s lab`，使用完通过 `colab stop -s lab` 释放。
+
+```sh
+uv tool install --python 3.12 google-colab-cli==0.8.1
+colab sessions
+kitabridge --json targets list --provider colab
+kitabridge --json --target colab doctor --instance-id lab
+kitabridge --target colab exec --instance-id lab -- python3 --version
+kitabridge --target colab jobs submit examples/demo.json --instance-id lab --request-id hello-01
+kitabridge --target colab jobs status hello-01 --instance-id lab
+kitabridge --target colab jobs fetch hello-01 --instance-id lab --dest ./results
+```
+
+默认工作目录是 `/content`。作业必须指定会话名称，可用 `--instance-id` 或在目标配置中设置 `instance`。只列出本机官方 CLI 已命名的会话，不接管网页中的未命名会话。运行时释放后临时文件可能丢失，请提前下载。
+
+每次远程调用会启动官方 CLI，分块传输大文件开销较高。官方 CLI 可能将命令和输出记入本地历史，请避免将凭据写进命令。已用 Windows 和 CLI 0.8.1 测过 Colab CPU 的上传、执行、重复请求和结果校验。Google 当前列出的支持平台为 Linux 和 macOS。Colab GPU 尚未实测。
 
 ## Kaggle 私有作业
 

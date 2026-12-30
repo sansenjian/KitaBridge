@@ -16,7 +16,8 @@ class BridgeError(Exception):
     """Report a stable code, never a raw credential, HTTP body or login link."""
 
 
-DEFAULT_ROOTS = {"ssh": "", "autodl": "/root/autodl-tmp", "modelscope": "/mnt/workspace", "kaggle": ""}
+DEFAULT_ROOTS = {"ssh": "", "autodl": "/root/autodl-tmp", "modelscope": "/mnt/workspace", "kaggle": "",
+                 "colab": "/content"}
 HOME = Path.home() / ".kitabridge"
 
 
@@ -35,6 +36,8 @@ def target(name):
     if provider not in DEFAULT_ROOTS:
         raise BridgeError("unknown_target")
     if provider == "kaggle" and set(cfg) - {"provider"}:
+        raise BridgeError("invalid_config")
+    if provider == "colab" and set(cfg) - {"provider", "instance", "root"}:
         raise BridgeError("invalid_config")
     if set(cfg) - {"provider", "root", "host", "port", "user", "key", "instance", "storage", "cookie_file"}:
         raise BridgeError("invalid_config")
@@ -97,6 +100,9 @@ def notebooks(cfg, page=1):
 
 
 def discover(cfg, page):
+    if cfg["provider"] == "colab":
+        from .colab import sessions
+        return sessions() if page == 1 else []
     if cfg["provider"] == "kaggle":
         raise BridgeError("notebook_jobs_only")
     if cfg["provider"] == "ssh":
@@ -136,6 +142,9 @@ def select_dsw(cfg):
 
 def resolve(cfg):
     kind = cfg["provider"]
+    if kind == "colab":
+        from .colab import select
+        return dict(cfg, instance=select(cfg.get("instance")))
     if kind == "kaggle":
         raise BridgeError("notebook_jobs_only")
     if kind == "modelscope":
@@ -176,6 +185,10 @@ def ssh_args(cfg):
 
 @contextmanager
 def connect(cfg):
+    if cfg["provider"] == "colab":
+        from .colab import executor
+        yield executor(cfg["instance"])
+        return
     if cfg["provider"] == "modelscope":
         from .dsw import session
         with session(cfg) as run:

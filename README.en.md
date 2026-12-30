@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | **English**
 
-Connect to a ModelScope DSW notebook, AutoDL instance or Linux SSH host. Manage private Kaggle notebook versions from the same CLI. MIT licensed. No machine learning stack required.
+Connect to a ModelScope DSW notebook, AutoDL instance, Google Colab session or Linux SSH host. Manage private Kaggle notebook versions from the same CLI. MIT licensed. No machine learning stack required.
 
 | Provider | Discovery | Execution | Requirements |
 | --- | --- | --- | --- |
@@ -10,6 +10,7 @@ Connect to a ModelScope DSW notebook, AutoDL instance or Linux SSH host. Manage 
 | AutoDL | Instance list and snapshot | OpenSSH via current proxy host and port | API token and verified SSH access |
 | SSH | Local aliases | OpenSSH with strict host key checks | Verified host and non-interactive key access |
 | Kaggle | Your notebooks by page | Private notebook or script jobs, logs and versioned downloads | Optional Kaggle SDK and local Kaggle login |
+| Google Colab | Locally named CLI sessions | Commands, verified transfers, jobs and outputs | Install google-colab-cli separately |
 
 The client needs Python 3.11+. Workspace connections require a Linux host with Python 3.9+ and a writable directory. Kaggle uses the hosted notebook API. Browser automation is optional. No instance creation, automatic shutdown, release or billing operations.
 
@@ -28,7 +29,7 @@ This covers client reconnection while the instance stays running. Kaggle live ch
 Install from the tagged GitHub release with Python, Git and uv.
 
 ```sh
-uv tool install "kitabridge[modelscope,kaggle] @ git+https://github.com/sansenjian/KitaBridge.git@v0.3.0"
+uv tool install "kitabridge[modelscope,kaggle] @ git+https://github.com/sansenjian/KitaBridge.git@v0.4.0"
 kitabridge --json doctor
 ```
 
@@ -60,6 +61,25 @@ root = "/root/autodl-tmp"
 ```
 
 Choose SSH connection options in your user SSH config or add `user`, `port` and `key` (path only) to the alias. Verify the host fingerprint separately before using the CLI. OpenSSH agent forwarding and port forwarding are disabled. The target's absolute workspace root must exist.
+
+## Google Colab
+
+Install the [official Google CLI](https://github.com/googlecolab/google-colab-cli) and sign in using `colab sessions`. KitaBridge runs `colab` from PATH. The example uses an existing named session. Use `colab new -s lab` to create a CPU session when needed and `colab stop -s lab` to release it after fetching results.
+
+```sh
+uv tool install --python 3.12 google-colab-cli==0.8.1
+colab sessions
+kitabridge --json targets list --provider colab
+kitabridge --json --target colab doctor --instance-id lab
+kitabridge --target colab exec --instance-id lab -- python3 --version
+kitabridge --target colab jobs submit examples/demo.json --instance-id lab --request-id hello-01
+kitabridge --target colab jobs status hello-01 --instance-id lab
+kitabridge --target colab jobs fetch hello-01 --instance-id lab --dest ./results
+```
+
+The default root is `/content`. Pin jobs with `--instance-id` or configure `instance` on the target. Discovery skips runtimes without local CLI names. Download artifacts before the runtime ends. Each RPC starts a CLI process, so large chunked transfers can be slow. The CLI can keep code and output in local history. Keep credentials out of commands.
+
+Live verification covered CPU uploads, execution, duplicate requests and output verification on Windows with CLI 0.8.1. Google lists Linux and macOS as supported platforms. Colab GPU sessions remain untested.
 
 ## Kaggle notebooks
 
